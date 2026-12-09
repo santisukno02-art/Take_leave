@@ -1,12 +1,10 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import{createRoot}from'react-dom/client';
-import{createClient}from'@supabase/supabase-js';
 import{CalendarDays,ChevronLeft,ChevronRight,Plus,Users,X,Trash2,Pencil,RefreshCw,Search,CheckCircle2,AlertTriangle,Info}from'lucide-react';
 import'./styles.css';
 import EmployeeManager from './EmployeeManager.jsx';
 import {employeeRequest} from './admin-api.js';
-const url=import.meta.env.VITE_SUPABASE_URL,key=import.meta.env.VITE_SUPABASE_ANON_KEY;
-const db=url&&key&&!url.includes('YOUR_PROJECT_ID')?createClient(url,key):null;
+import {sheetRequest} from './sheets-api.js';
 const months=['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'],week=['อา.','จ.','อ.','พ.','พฤ.','ศ.','ส.'];
 const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const dateOf=s=>{let[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
@@ -14,20 +12,19 @@ const display=s=>dateOf(s).toLocaleDateString('th-TH',{day:'numeric',month:'shor
 function App(){
  const [employees,SE]=useState([]),[types,ST]=useState([]),[requests,SR]=useState([]),[month,SM]=useState(()=>new Date(new Date().getFullYear(),new Date().getMonth(),1));
  const [loading,SL]=useState(true),[error,SError]=useState(''),[notice,SNotice]=useState(''),[modal,SModal]=useState(null),[form,SForm]=useState({}),[manage,SManage]=useState(false),[isAdmin,SAdmin]=useState(false),[search,SSearch]=useState(''),[pinOpen,SPinOpen]=useState(false),[pinEntry,SPinEntry]=useState(''),[pinError,SPinError]=useState(''),[adminCredential,SAdminCredential]=useState(''),[pinBusy,SPinBusy]=useState(false);
- async function load(){if(!db){SL(false);return}SL(true);SError('');let[e,t,r]=await Promise.all([db.from('employees').select('*').order('name'),db.from('leave_types').select('*').eq('active',true).order('name'),db.from('leave_requests').select('*,employees(id,name),leave_types(id,name,color)').order('start_date')]);let er=e.error||t.error||r.error;if(er)SError(er.message);else{SE(e.data||[]);ST(t.data||[]);SR(r.data||[])}SL(false)}
+ async function load(){SL(true);SError('');try{let d=await sheetRequest('bootstrap');SE(d.employees||[]);ST((d.leave_types||[]).filter(x=>x.active));SR(d.leave_requests||[])}catch(er){SError(er.message||'โหลดข้อมูลไม่ได้')}finally{SL(false)}}
  useEffect(()=>{load()},[]);
  const active=employees.filter(e=>e.active),start=iso(month),end=iso(new Date(month.getFullYear(),month.getMonth()+1,0));
  const visible=useMemo(()=>requests.filter(r=>r.start_date<=end&&r.end_date>=start),[requests,start,end]);
  function dayItems(n){let d=iso(new Date(month.getFullYear(),month.getMonth(),n));return visible.filter(r=>r.start_date<=d&&r.end_date>=d)}
  function newBooking(d){SForm({employee_id:active[0]?.id||'',leave_type_id:types[0]?.id||'',start_date:d,end_date:d,reason:'',notes:''});SModal({mode:'new'});SNotice('')}
  function edit(r){SForm({employee_id:r.employee_id,leave_type_id:r.leave_type_id,start_date:r.start_date,end_date:r.end_date,reason:r.reason||'',notes:r.notes||''});SModal({mode:'edit',id:r.id});SNotice('')}
- async function save(e){e.preventDefault();if(!form.reason?.trim()){SNotice('กรุณากรอกเหตุผลการลาก่อนจองวันหยุด');return}if(!form.employee_id||!form.leave_type_id||!form.start_date||!form.end_date){SNotice('กรุณากรอกข้อมูลที่จำเป็นให้ครบ');return}if(form.end_date<form.start_date){SNotice('วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่มลา');return}let payload={...form,reason:form.reason.trim(),notes:form.notes?.trim()||null};let q=modal.mode==='edit'?db.from('leave_requests').update(payload).eq('id',modal.id):db.from('leave_requests').insert(payload);let{error}=await q;if(error){SNotice('บันทึกไม่สำเร็จ: '+error.message);return}SModal(null);SNotice('บันทึกการลาเรียบร้อยแล้ว');load()}
+ async function save(e){e.preventDefault();if(!form.reason?.trim()){SNotice('กรุณากรอกเหตุผลการลาก่อนจองวันหยุด');return}if(!form.employee_id||!form.leave_type_id||!form.start_date||!form.end_date){SNotice('กรุณากรอกข้อมูลที่จำเป็นให้ครบ');return}if(form.end_date<form.start_date){SNotice('วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่มลา');return}let payload={...form,reason:form.reason.trim(),notes:form.notes?.trim()||''};try{await sheetRequest(modal.mode==='edit'?'update_leave':'create_leave',{...payload,...(modal.mode==='edit'?{id:modal.id}:{})});SModal(null);SNotice('บันทึกการลาเรียบร้อยแล้ว');await load()}catch(error){SNotice('บันทึกไม่สำเร็จ: '+error.message)}}
  function adminLogin(){if(isAdmin){SManage(true);return}SPinEntry('');SPinError('');SPinOpen(true)}
  async function submitPin(value=pinEntry){if(pinBusy)return;SPinBusy(true);SPinError('');try{const data=await employeeRequest(value,'login');SE(data);SAdminCredential(value);SAdmin(true);SManage(true);SPinOpen(false);SPinEntry('');SNotice('เข้าสู่โหมด Admin แล้ว')}catch(error){SPinError(error.message);SPinEntry('')}finally{SPinBusy(false)}}
  function pressPin(n){if(pinBusy)return;if(n==='del'){SPinEntry(v=>v.slice(0,-1));SPinError('');return}if(pinEntry.length<64){SPinEntry(pinEntry+n);SPinError('')}}
- async function del(r){if(!confirm('ยืนยันลบรายการลานี้หรือไม่?'))return;let{error}=await db.from('leave_requests').delete().eq('id',r.id);if(error)SNotice(error.message);else{SNotice('ลบรายการแล้ว');load()}}
- async function addType(){let name=prompt('ชื่อประเภทการลาใหม่');if(!name?.trim())return;let{error}=await db.from('leave_types').insert({name:name.trim(),color:'#6478b8'});if(error)SError(error.message);else load()}
- if(!db)return <div className="setup"><div className="setup-card"><div className="logo"><CalendarDays/></div><small>INITIAL SETUP</small><h1>เชื่อมต่อ Supabase</h1><p>ตั้งค่า URL และ key ผ่านไฟล์ <code>.env.local</code> ตอนพัฒนา หรือ Environment Variables ใน Vercel ตาม README.md</p><div className="warning"><AlertTriangle size={18}/>ห้ามใช้ service_role key ในเว็บหรือบน GitHub</div><ol><li>สร้างโปรเจกต์ Supabase</li><li>รัน <code>supabase/schema.sql</code> ใน SQL Editor</li><li>ตั้งค่า <code>VITE_SUPABASE_URL</code> และ <code>VITE_SUPABASE_ANON_KEY</code></li><li>เริ่มด้วย <code>npm run dev</code> หรือ Deploy บน Vercel</li></ol></div></div>;
+ async function del(r){if(!confirm('ยืนยันลบรายการลานี้หรือไม่?'))return;try{await sheetRequest('delete_leave',{id:r.id});SNotice('ลบรายการแล้ว');load()}catch(error){SNotice(error.message)}}
+ async function addType(){let name=prompt('ชื่อประเภทการลาใหม่');if(!name?.trim())return;try{await sheetRequest('create_type',{name:name.trim(),color:'#6478b8'});load()}catch(error){SError(error.message)}}
  let cells=[...Array(new Date(month.getFullYear(),month.getMonth(),1).getDay()).fill(null),...Array.from({length:new Date(month.getFullYear(),month.getMonth()+1,0).getDate()},(_,i)=>i+1)];while(cells.length%7)cells.push(null);
  let filtered=visible.filter(r=>`${r.employees?.name||''} ${r.leave_types?.name||''} ${r.reason||''}`.toLowerCase().includes(search.toLowerCase()));
  return <div><header><div className="logo sticker-logo"><CalendarDays/><span>✨</span></div><div className="brand"><b>ปฏิทินจองวันลา <span className="brand-sparkle">🌈</span></b><small>TEAM LEAVE PLANNER</small></div><div className="actions"><button className="btn light" onClick={adminLogin}><Users size={16}/> Admin JA</button></div></header><main>
